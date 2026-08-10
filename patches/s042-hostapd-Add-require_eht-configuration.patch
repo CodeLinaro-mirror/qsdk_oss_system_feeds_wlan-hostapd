@@ -1,0 +1,95 @@
+From aee264e12aecd6a922ed50d07d5656484f2f897f Mon Sep 17 00:00:00 2001
+From: Johannes Berg <johannes.berg@intel.com>
+Date: Thu, 11 Jun 2026 11:43:05 +0530
+Subject: [PATCH] hostapd: Add require_eht configuration
+
+Add the ability to require EHT, advertising that via the BSS membership
+selector as well as rejecting association without EHT.
+
+Patch-dependency: none
+Link: https://git.w1.fi/cgit/hostap/commit/?id=dd055178baa466d1aa23206cc6c11c27fda852c8
+
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+Co-developed-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
+Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
+Signed-off-by: Santhosh Ramesh <santrame@qti.qualcomm.com>
+---
+ hostapd/config_file.c        | 2 ++
+ hostapd/hostapd.conf         | 3 +++
+ src/ap/ap_config.h           | 1 +
+ src/ap/ieee802_11.c          | 9 +++++++++
+ src/common/ieee802_11_defs.h | 1 +
+ 5 files changed, 16 insertions(+)
+
+--- a/hostapd/config_file.c
++++ b/hostapd/config_file.c
+@@ -4894,6 +4894,8 @@ static int hostapd_config_fill(struct hostapd_config *conf,
+ #ifdef CONFIG_IEEE80211BE
+ 	} else if (os_strcmp(buf, "ieee80211be") == 0) {
+ 		conf->ieee80211be = atoi(pos);
++	} else if (os_strcmp(buf, "require_eht") == 0) {
++		conf->require_eht = atoi(pos);
+ 	} else if (os_strcmp(buf, "eht_oper_chwidth") == 0) {
+ 		conf->eht_oper_chwidth = atoi(pos);
+ 	} else if (os_strcmp(buf, "eht_oper_centr_freq_seg0_idx") == 0) {
+--- a/hostapd/hostapd.conf
++++ b/hostapd/hostapd.conf
+@@ -1069,6 +1069,9 @@
+ # 1 = enabled
+ #ieee80211be=1
+
++# Require stations to support EHT PHY (reject association if they do not)
++#require_eht=1
++
+ #disable_11be: Boolean (0/1) to disable EHT for a specific BSS
+ #disable_11be=0
+
+--- a/src/ap/ap_config.h
++++ b/src/ap/ap_config.h
+@@ -1275,6 +1275,7 @@
+ 	bool ml_reconf_enabled;
+ 	u8 eht_default_pe_duration;
+ 	u8 eht_bw320_offset;
++	bool require_eht;
+ #endif /* CONFIG_IEEE80211BE */
+
+ 	/* EHT enable/disable config from CHAN_SWITCH */
+--- a/src/ap/ieee802_11.c
++++ b/src/ap/ieee802_11.c
+@@ -145,6 +145,10 @@ static size_t hostapd_supp_rates(struct hostapd_data *hapd, u8 *buf)
+ 	if (hapd->iconf->ieee80211ax && hapd->iconf->require_he)
+ 		*pos++ = 0x80 | BSS_MEMBERSHIP_SELECTOR_HE_PHY;
+ #endif /* CONFIG_IEEE80211AX */
++#ifdef CONFIG_IEEE80211BE
++	if (hapd->iconf->ieee80211be && hapd->iconf->require_eht)
++		*pos++ = 0x80 | BSS_MEMBERSHIP_SELECTOR_EHT_PHY;
++#endif /* CONFIG_IEEE80211BE */
+
+ #ifdef CONFIG_SAE
+ 	if ((hapd->conf->sae_pwe == SAE_PWE_HASH_TO_ELEMENT ||
+@@ -4517,6 +4521,13 @@ static int __check_assoc_ies(struct hostapd_data *hapd, struct sta_info *sta,
+ 					  elems->eht_capabilities_len);
+ 		if (resp != WLAN_STATUS_SUCCESS)
+ 			return resp;
++
++		if (hapd->iconf->require_eht && !(sta->flags & WLAN_STA_EHT)) {
++			hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
++				       HOSTAPD_LEVEL_INFO,
++				       "Station does not support mandatory EHT PHY - reject association");
++			return WLAN_STATUS_DENIED_EHT_NOT_SUPPORTED;
++		}
+ 	}
+ #endif /* CONFIG_IEEE80211BE */
+
+--- a/src/common/ieee802_11_defs.h
++++ b/src/common/ieee802_11_defs.h
+@@ -1386,6 +1386,7 @@
+ #define HT_OPER_PARAM_PCO_PHASE				((u16) BIT(11))
+ /* B36..B39 - Reserved */
+
++#define BSS_MEMBERSHIP_SELECTOR_EHT_PHY 121
+ #define BSS_MEMBERSHIP_SELECTOR_HE_PHY 122
+ #define BSS_MEMBERSHIP_SELECTOR_SAE_H2E_ONLY 123
+ #define BSS_MEMBERSHIP_SELECTOR_EPD 124
+--
+2.34.1
