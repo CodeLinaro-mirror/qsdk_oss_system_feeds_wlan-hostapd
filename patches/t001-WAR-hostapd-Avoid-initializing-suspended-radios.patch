@@ -1,0 +1,118 @@
+From 3a69e174c2a4e7582dd0468a1d89763bd7f11a28 Mon Sep 17 00:00:00 2001
+From: Aaradhana Sahu <aaradhana.sahu@oss.qualcomm.com>
+Date: Sat, 13 Dec 2025 05:46:53 +0530
+Subject: [PATCH] WAR: hostapd: Avoid initializing suspended radios
+
+Currently, hostapd includes configuration files for suspended radios
+during initialization. If bring-up of any radio fails, hostapd disables
+all radios and performs a full cleanup.
+
+Fix this by passing only enabled radio configuration files to hostapd
+initialization
+
+Signed-off-by: Aaradhana Sahu <aaradhana.sahu@oss.qualcomm.com>
+---
+ hostapd/main.c | 66 +++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 65 insertions(+), 1 deletion(-)
+
+diff --git a/hostapd/main.c b/hostapd/main.c
+index f700d5e..7589307 100644
+--- a/hostapd/main.c
++++ b/hostapd/main.c
+@@ -384,6 +384,9 @@ hostapd_interface_init(struct hapd_interfaces *interfaces, const char *if_name,
+ 	int k;
+ 
+ 	wpa_printf(MSG_DEBUG, "Configuration file: %s", config_fname);
++	if (os_strcmp(config_fname, "/var/run/hostapd-phy00.0.conf") == 0)
++		return NULL;
++
+ 	iface = hostapd_init(interfaces, config_fname);
+ 	if (!iface)
+ 		return NULL;
+@@ -786,6 +789,17 @@ static void hostapd_global_cleanup_mld(struct hapd_interfaces *interfaces)
+ #endif /* CONFIG_IEEE80211BE */
+ }
+ 
++static int get_radio_id(char *f_name)
++{
++	if (os_strcmp(f_name, "wlan0_hapd.conf") == 0)
++		return 1; //6G radio idx
++	else if (os_strcmp(f_name, "wlan1_hapd.conf") == 0)
++		return 2; //5G radio idx
++	else if (os_strcmp(f_name, "wlan2_hapd.conf") == 0)
++		return 0; //2G radio idx
++	else
++		return -1;
++}
+ 
+ int main(int argc, char *argv[])
+ {
+@@ -957,6 +971,55 @@ int main(int argc, char *argv[])
+ #endif /* CONFIG_DEBUG_LINUX_TRACING */
+ 
+ 	interfaces.count = argc - optind;
++	int count = 0;
++	char *valid_config_file[10];
++
++	for (i = optind; i < argc; i++) {
++		char *config_file = argv[i];
++		char path[256], t_filename[256];
++		FILE *fp;
++		int disable, radio_id;
++		char *token, *filename = NULL;
++
++		os_strlcpy(t_filename, config_file, strlen(config_file)+1);
++
++		token = strtok_r(t_filename, "/");
++
++		while(token != NULL) {
++			filename = token;
++			token = strtok_r(NULL, "/");
++		}
++
++		if (filename == NULL) {
++			continue;
++		}
++
++		radio_id = get_radio_id(filename);
++		if (radio_id < 0) {
++			wpa_printf(MSG_ERROR,"invalid file name %s\n",filename);
++			continue;
++		}
++		snprintf(path, sizeof(path),
++			"/sys/kernel/debug/ieee80211/phy00/ath12k_hw%d/pdev_suspend_resume", radio_id);
++
++		fp = fopen(path, "r");
++		if (!fp) {
++			wpa_printf(MSG_ERROR,"invalid path %s\n", path);
++			continue;
++		}
++		
++		fscanf(fp, "%d", &disable);
++
++
++		if (disable != 1) {
++			valid_config_file[count] = config_file; 
++			count++;
++		}
++
++		fclose(fp);
++	}
++
++	interfaces.count = count;
+ 	if (interfaces.count || num_bss_configs) {
+ 		interfaces.iface = os_calloc(interfaces.count + num_bss_configs,
+ 					     sizeof(struct hostapd_iface *));
+@@ -994,7 +1057,8 @@ int main(int argc, char *argv[])
+ 
+ 		interfaces.iface[i] = hostapd_interface_init(&interfaces,
+ 							     if_name,
+-							     argv[optind + i],
++				//			     argv[i+optind],
++							     valid_config_file[i],
+ 							     debug);
+ 		if (!interfaces.iface[i]) {
+ 			wpa_printf(MSG_ERROR, "Failed to initialize interface");
+-- 
+2.34.1
+
