@@ -20,6 +20,7 @@
 #   2. Gate on suppPortStatus=Authorized (timeout: 3s default)
 #   3. 10-second throttling window + tail-trigger (per-ifname)
 #   4. If gating passes: call adaptor script to trigger DHCP renew
+#      ($1=<ifname>; RENEW_IFACES env from 8021x-client -r is inherited)
 #
 # Logging:
 #   - Syslog always
@@ -221,7 +222,7 @@ if [ "$ELAPSED" -ge "$THROTTLE_WINDOW_SEC" ]; then
 
   # Call adaptor script
   if [ -x "$RENEW_SCRIPT" ]; then
-    "$RENEW_SCRIPT"
+    "$RENEW_SCRIPT" "$IFNAME"
     rc=$?
     log_msg "RENEW_RESULT: $rc"
   else
@@ -346,7 +347,7 @@ fi
 
     logger -t 8021x_action "TAIL: executing deferred renew (ifname=$IFNAME)"
     if [ -x "$RENEW_SCRIPT" ]; then
-      "$RENEW_SCRIPT"
+      "$RENEW_SCRIPT" "$IFNAME"
       rc=$?
       logger -t 8021x_action "TAIL_RENEW_RESULT: $rc (ifname=$IFNAME)"
     else

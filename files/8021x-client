@@ -9,7 +9,7 @@
 #   /usr/sbin/8021x-client
 #
 # Commands:
-#   8021x-client start  -i <ifname> -c <conf> [-- <extra_args...>]
+#   8021x-client start  -i <ifname> -c <conf> [-r <iface>]... [-- <extra_args...>]
 #   8021x-client stop   -i <ifname>
 #   8021x-client status -i <ifname>
 #
@@ -58,7 +58,7 @@ usage() {
 Usage: 8021x-client <command> [options]
 
 Commands:
-  start   -i <ifname> -c <conf> [-- <extra_args...>]
+  start   -i <ifname> -c <conf> [-r <iface>]... [-- <extra_args...>]
           Start wpa_supplicant and event listener
 
   stop    -i <ifname>
@@ -70,10 +70,13 @@ Commands:
 Options:
   -i <ifname>   Network interface name (required)
   -c <conf>     wpa_supplicant config file (required for start)
+  -r <iface>    Logical interface for DHCP renew on OpenWrt (optional,
+                repeatable, default: wan wan6)
   --            Pass remaining args to wpa_supplicant
 
 Examples:
   8021x-client start -i eth0 -c /tmp/wpa-tls.conf
+  8021x-client start -i eth0 -c /tmp/wpa-tls.conf -r wan1 -r wan1_6
   8021x-client start -i eth0 -c /tmp/wpa-tls.conf -- -dd
   8021x-client stop -i eth0
   8021x-client status -i eth0
@@ -236,8 +239,9 @@ parse_ifname_only_args() {
 cmd_start() {
   ifname=""
   conf=""
+  renew_ifaces=""
 
-  # Parse: -i <ifname> -c <conf> [-- extra...]
+  # Parse: -i <ifname> -c <conf> [-r <iface>]... [-- extra...]
   while [ $# -gt 0 ]; do
     case "${1:-}" in
       -i)
@@ -247,6 +251,18 @@ cmd_start() {
       -c)
         [ $# -ge 2 ] || { log_error "Option -c requires a value (e.g. -c /tmp/wpa.conf)"; usage; }
         conf="$2"; shift 2
+        ;;
+      -r)
+        [ $# -ge 2 ] || { log_error "Option -r requires a value (e.g. -r wan1)"; usage; }
+        riface="$(strip_cr "$2")"
+        # One UCI interface name per -r
+        case "$riface" in
+          ""|*[!A-Za-z0-9_]*)
+            log_error "Invalid renew interface: '$riface' (one name per -r, only alphanumeric and _ allowed)"
+            usage
+            ;;
+        esac
+        renew_ifaces="${renew_ifaces:+$renew_ifaces }$riface"; shift 2
         ;;
       --)
         shift
@@ -385,10 +401,11 @@ cmd_start() {
     exit 1
   fi
 
-  log_msg "Starting wpa_cli listener on $ifname (action: $ACTION_SCRIPT)"
+  log_msg "Starting wpa_cli listener on $ifname (action: $ACTION_SCRIPT, renew: ${renew_ifaces:-default})"
 
-  # Start listener in background and capture PID
-  if ! "$WPA_CLI" -i "$ifname" -p "$CTRL_INTERFACE" -a "$ACTION_SCRIPT" -B -P "$LISTENER_PID_FILE"; then
+  # Start listener in background and capture PID.
+  # RENEW_IFACES is inherited by the action script and renew adaptor.
+  if ! RENEW_IFACES="$renew_ifaces" "$WPA_CLI" -i "$ifname" -p "$CTRL_INTERFACE" -a "$ACTION_SCRIPT" -B -P "$LISTENER_PID_FILE"; then
     log_error "wpa_cli command failed"
     # Clean up supplicant directly
     if [ -f "$PID_FILE" ]; then

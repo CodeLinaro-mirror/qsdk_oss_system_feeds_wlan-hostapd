@@ -11,13 +11,23 @@
 # This script is intentionally small and platform-specific.
 # It is invoked by the policy layer script (8021x_action.sh).
 #
+# Invocation:
+#   $1=<ifname> (authenticated port, for logging only)
+#   RENEW_IFACES env: space separated netifd interfaces (8021x-client -r)
+#
 # Behavior:
-#   - Trigger netifd renew for both IPv4 (wan) and IPv6 (wan6)
-#   - Return non-zero on failure so caller can log it
+#   - Trigger netifd renew for each interface in RENEW_IFACES
+#     (default: wan wan6)
+#   - Log OK/ERROR per interface with its device; the binding of the
+#     interface to <ifname> is not checked
+#   - Return non-zero if any interface is missing or renew fails
 
 set -u
 
 LOG_TAG="${LOG_TAG:-dhcp_wan_renew}"
+
+AUTH_IFNAME="${1:-unknown}"
+RENEW_IFACES="${RENEW_IFACES:-wan wan6}"
 
 log_msg() {
   logger -t "$LOG_TAG" "$*"
@@ -31,28 +41,23 @@ fi
 
 rc=0
 
-error_msg=""
-
-# IPv4 renew
-if ubus list network.interface.wan >/dev/null 2>&1; then
-  if ! ubus call network.interface.wan renew >/dev/null 2>&1; then
+for iface in $RENEW_IFACES; do
+  if ! status=$(ubus call "network.interface.$iface" status 2>/dev/null); then
+    log_msg "ERROR: auth=$AUTH_IFNAME renew $iface: interface not found"
     rc=1
-    error_msg="${error_msg}wan "
+    continue
   fi
-fi
 
-# IPv6 renew
-if ubus list network.interface.wan6 >/dev/null 2>&1; then
-  if ! ubus call network.interface.wan6 renew >/dev/null 2>&1; then
+  dev=$(echo "$status" | jsonfilter -e '@.device' 2>/dev/null)
+  [ -n "$dev" ] || dev="unknown"
+
+  if ! ubus call "network.interface.$iface" renew >/dev/null 2>&1; then
+    log_msg "ERROR: auth=$AUTH_IFNAME renew $iface (device=$dev): ubus renew failed"
     rc=1
-    error_msg="${error_msg}wan6 "
+    continue
   fi
-fi
 
-if [ "$rc" -ne 0 ]; then
-  log_msg "ERROR: ubus renew failed for: $error_msg"
-  exit 1
-fi
+  log_msg "OK: auth=$AUTH_IFNAME renew $iface (device=$dev) triggered"
+done
 
-log_msg "OK: ubus renew triggered"
-exit 0
+exit "$rc"
