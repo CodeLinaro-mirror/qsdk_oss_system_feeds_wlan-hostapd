@@ -1042,9 +1042,9 @@ Package/wpad-openssl/install = $(Package/wpad/install)
 Package/wpad-wolfssl/install = $(Package/wpad/install)
 Package/wpad-mbedtls/install = $(Package/wpad/install)
 Package/wpad-mesh-openssl/install = $(Package/wpad/install)
-ifneq ($(CONFIG_PACKAGE_wpad-mesh-openssl),y)
-Package/wpad-mesh-openssl-noextns/install = $(Package/wpad/install)
-endif
+define Package/wpad-mesh-openssl-noextns/install
+$(if $(and $(filter y,$(CONFIG_PACKAGE_wpad-mesh-openssl)),$(findstring /.pkgdir/,$(1))),,$(call Package/wpad/install,$(1)))
+endef
 Package/wpad-mesh-wolfssl/install = $(Package/wpad/install)
 Package/wpad-mesh-mbedtls/install = $(Package/wpad/install)
 
