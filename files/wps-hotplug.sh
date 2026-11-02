@@ -27,6 +27,7 @@ wps_catch_credentials() {
 						mkdir -p /etc/wireless
 						cat >> "$credfile" <<EOF
 network={
+	scan_ssid=1
 	ssid="$ssid"
 	psk="$key"
 	key_mgmt=WPA-PSK SAE SAE-EXT-KEY
