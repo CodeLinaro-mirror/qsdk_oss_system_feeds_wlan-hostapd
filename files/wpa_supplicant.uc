@@ -105,6 +105,7 @@ function mesh_select_iface(base_phy, radio, source_freq)
 			candidate = {
 				ifname,
 				iface,
+				iface_data,
 			};
 
 			push(candidates, candidate);
@@ -127,6 +128,92 @@ function mesh_select_iface(base_phy, radio, source_freq)
 		return candidates[0];
 
 	return null;
+}
+
+function mesh_select_existing_iface(base_phy, radio)
+{
+	let candidates = [];
+
+	for (let phy_key, candidate_phy in wpas.data.config) {
+		if (!candidate_phy || !candidate_phy.data)
+			continue;
+
+		if (mesh_base_phy_name(candidate_phy.name ?? phy_key) != base_phy)
+			continue;
+
+		for (let ifname in candidate_phy.data) {
+			let iface_data = candidate_phy.data[ifname];
+			let iface = wpas.interfaces[ifname];
+			let radio_mask = null;
+			let radio_match = false;
+			let candidate_base_phy;
+
+			if (!iface_data || !iface_data.config ||
+			    iface_data.config.mode != "mesh")
+				continue;
+
+			if (!iface)
+				continue;
+
+			candidate_base_phy =
+				mesh_base_phy_name(wpas.data.iface_phy[ifname] ?? phy_key);
+			if (candidate_base_phy != base_phy)
+				continue;
+
+			if (radio != null && radio >= 0) {
+				radio_mask = wdev_get_radio_mask(ifname);
+				radio_match = (radio_mask != null &&
+					       !!(radio_mask & (1 << radio))) ||
+					      candidate_phy.radio == radio;
+				if (!radio_match)
+					continue;
+			}
+
+			push(candidates, {
+				ifname,
+				iface,
+				iface_data,
+			});
+		}
+	}
+
+	if (length(candidates) == 1)
+		return candidates[0];
+
+	return null;
+}
+
+function mesh_stop_candidate(candidate)
+{
+	if (!candidate || !candidate.iface || !candidate.iface_data)
+		return false;
+
+	if (!candidate.iface_data.running)
+		return false;
+
+	wpas.printf(`mesh_stop_candidate: leaving mesh ${candidate.ifname}`);
+	if (!candidate.iface.mesh_leave())
+		return false;
+
+	candidate.iface_data.running = false;
+	return true;
+}
+
+function mesh_recover_candidate(candidate, mesh_info)
+{
+	if (!candidate || !candidate.iface || !candidate.iface_data ||
+	    !mesh_info || !mesh_info.frequency || !mesh_info.bandwidth)
+		return false;
+
+	if (candidate.iface_data.running)
+		return false;
+
+	wpas.printf(`mesh_recover_candidate: rejoining ${candidate.ifname} on ${mesh_info.frequency}`);
+	if (!candidate.iface.mesh_recover(mesh_info))
+		return false;
+
+	candidate.iface_data.running = true;
+	return true;
 }
 
 function is_ml_config(if_name, radio_id) {
@@ -579,6 +666,62 @@ let main_obj = {
 			}
 
 			return { handled: true };
+		}
+	},
+	mesh_stop_iface: {
+		args: {
+			phy: "",
+			radio: 0,
+			source_frequency: 0,
+		},
+		call: function(req) {
+			let base_phy = mesh_base_phy_name(req.args.phy);
+			let source_freq = req.args.source_frequency ?? 0;
+			let candidate;
+
+			if (!base_phy)
+				return libubus.STATUS_INVALID_ARGUMENT;
+
+			candidate = mesh_select_iface(base_phy, req.args.radio, source_freq);
+			if (!candidate)
+				return { handled: false };
+
+			return { handled: mesh_stop_candidate(candidate) };
+		}
+	},
+	mesh_start_iface: {
+		args: {
+			phy: "",
+			radio: 0,
+			frequency: 0,
+			bandwidth: 0,
+			sec_chan_offset: 0,
+			center_freq1: 0,
+			center_freq2: 0,
+			punct_bitmap: 0,
+		},
+		call: function(req) {
+			let base_phy = mesh_base_phy_name(req.args.phy);
+			let candidate;
+			let mesh_info;
+
+			if (!base_phy || !req.args.frequency || !req.args.bandwidth)
+				return libubus.STATUS_INVALID_ARGUMENT;
+
+			candidate = mesh_select_existing_iface(base_phy, req.args.radio);
+			if (!candidate)
+				return { handled: false };
+
+			mesh_info = {
+				frequency: req.args.frequency,
+				bandwidth: req.args.bandwidth,
+				sec_chan_offset: req.args.sec_chan_offset,
+				center_freq1: req.args.center_freq1,
+				center_freq2: req.args.center_freq2,
+				punct_bitmap: req.args.punct_bitmap,
+			};
+
+			return { handled: mesh_recover_candidate(candidate, mesh_info) };
 		}
 	},
 	get_sta_channel_per_band: {
