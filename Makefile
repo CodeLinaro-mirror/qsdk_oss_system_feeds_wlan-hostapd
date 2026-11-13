@@ -645,7 +645,7 @@ define Package/hostapd-utils-noextns
   URL:=http://hostap.epitest.fi/
   DEPENDS:=+PACKAGE_wpad-mesh-openssl-noextns:wpad-mesh-openssl-noextns
   VARIANT:=wpad-mesh-openssl-noextns
-  DEFAULT:=m
+  DEFAULT:=n
   CONFLICTS:=hostapd-utils
 endef
 
