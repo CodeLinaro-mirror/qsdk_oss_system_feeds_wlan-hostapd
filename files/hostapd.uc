@@ -272,22 +272,23 @@ function iface_freq_info(iface, config, params)
 	if (freq < 4000)
 		width = 0;
 
-	if (rpt_max_phy && !params.punct_bitmap) {
+	let cfg_bw_mhz = 20;
+	if (sec_offset != null && sec_offset != 0 && width == 0)
+		cfg_bw_mhz = 40;
+	else if (width == 1)
+		cfg_bw_mhz = 80;
+	else if (width == 2)
+		cfg_bw_mhz = 160;
+	else if (width == 9)
+		cfg_bw_mhz = 320;
 
-		let cfg_bw_mhz = 20;
-		if (sec_offset != null && sec_offset != 0 && width == 0)
-			cfg_bw_mhz = 40;
-		else if (width == 1)
-			cfg_bw_mhz = 80;
-		else if (width == 2)
-			cfg_bw_mhz = 160;
-		else if (width == 9)
-			cfg_bw_mhz = 320;
+	let sta_bw_mhz = get_bw(params.chan_width);
+
+	if (rpt_max_phy && !params.punct_bitmap && cfg_bw_mhz != sta_bw_mhz) {
 
 		let center_freq = (cfg_bw_mhz > 20) ? (freq + cfg_bw_mhz / 2 - 10) : freq;
 
 		let is_dfs = is_dfs_channel(center_freq, cfg_bw_mhz);
-		let sta_bw_mhz = get_bw(params.chan_width);
 
 		let cf1 = (width == 9 && freq > 5950 && eht_seg0 > 0) ?
 		          (5950 + eht_seg0 * 5) : 0;
