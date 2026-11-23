@@ -1,7 +1,7 @@
 #!/bin/sh
 
 wps_catch_credentials() {
-	local iface ifaces ifc ifname ssid encryption key radio radios
+	local iface ifaces ifc ifname ssid encryption key radio radios mld mlds
 	local found=0
 
 	. /usr/share/libubox/jshn.sh
@@ -36,6 +36,17 @@ network={
 }
 EOF
 					fi
+					# If MLD section exists, update the MLD section with the same SSID,
+					# encryption and key that the iface section will be updated with
+					mlds="$(ubus -S call uci get "{\"config\":\"wireless\", \"type\":\"wifi-iface\", \
+								\"match\": { \"device\": \"$radio\", \"encryption\": \"wps\" } }" \
+								2>/dev/null | jsonfilter -e '@.values.*.mld' | sort -u)"
+					for mld in $mlds; do
+						uci -q get wireless."$mld" >/dev/null || continue
+						uci set wireless."$mld".ssid="$ssid"
+						uci set wireless."$mld".key="$key"
+						uci set wireless."$mld".encryption="$encryption"
+					done
 					ubus -S call uci set "{\"config\":\"wireless\", \"type\":\"wifi-iface\",		\
 								\"match\": { \"device\": \"$radio\", \"encryption\": \"wps\" },	\
 								\"values\": { \"encryption\": \"$encryption\", 			\
