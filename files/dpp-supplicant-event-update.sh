@@ -294,7 +294,10 @@ case "$CMD" in
 		multi_ap=
 		config_load wireless
 		config_foreach is_multi_ap wifi-iface
-		[ "$multi_ap" = "1" ] && wpa_cli -i"$ifname" set_network 0 multi_ap_backhaul_sta 1
+		[ "$multi_ap" = "1" ] && {
+			wpa_cli -i"$ifname" set_network 0 multi_ap_backhaul_sta 1
+			wpa_cli -i"$ifname" set_network 0 enable_4addr_mode 1
+		}
 
 		wpa_cli -i"$ifname" enable_network 0
 		wpa_cli -i"$ifname" save_config
