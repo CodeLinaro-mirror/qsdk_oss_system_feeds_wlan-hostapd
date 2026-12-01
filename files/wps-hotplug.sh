@@ -41,8 +41,7 @@ EOF
 								\"values\": { \"encryption\": \"$encryption\", 			\
 										\"ssid\": \"$ssid\", 				\
 										\"key\": \"$key\" } }"
-					ubus -S call uci commit '{"config": "wireless"}'
-					ubus -S call uci apply
+					uci commit wireless
 				}
 				json_select ..
 			done
