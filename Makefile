@@ -124,6 +124,10 @@ ifneq ($(filter noextns,$(subst -, ,$(BUILD_VARIANT))),)
   CONFIG_VARIANT:=$(CONFIG_VARIANT)-noextns
 endif
 
+# MinEntOpen uses a dedicated hostapd configuration and driver feature set.
+MINENTOPEN_HOSTAPD_ONLY := $(findstring QSDK_MinEntOpen,$(CONFIG_TARGET_PROFILE))
+$(info MINENTOPEN_HOSTAPD_ONLY_DEBUG_TAG: MINENTOPEN_HOSTAPD_ONLY=[$(MINENTOPEN_HOSTAPD_ONLY)])
+
 ifneq ("$(wildcard $(FILE_DIR_HOSTAPD)/wlan-hostapd.mk)","")
    include $(FILE_DIR_HOSTAPD)/wlan-hostapd.mk
 endif
@@ -147,7 +151,20 @@ ifeq ($(CONFIG_PACKAGE_udbg-enhanced),y)
   CORE_DEPENDS += +udbg-enhanced
 endif
 
-DRIVER_MAKEOPTS= \
+ifneq ($(MINENTOPEN_HOSTAPD_ONLY),)
+# MinEntOpen gets every CONFIG_* it needs from hostapd-minentopen.config;
+# avoid injecting extra options here.
+DRIVER_MAKEOPTS:= \
+	$(if $(HOSTAPD_IEEE80211AC),CONFIG_IEEE80211AC=$(HOSTAPD_IEEE80211AC)) \
+	$(if $(HOSTAPD_IEEE80211AX),CONFIG_IEEE80211AX=$(HOSTAPD_IEEE80211AX)) \
+	CONFIG_TARGET_ipq95xx_generic_QSDK_MinEntOpen=y
+
+HOSTAPD_DISABLED_MAKEOPTS:= \
+	CONFIG_ACS= CONFIG_ATF_OFFLOAD= CONFIG_TESTING_OPTIONS= \
+	CONFIG_PROCESS_COORDINATION= CONFIG_MQTT= CONFIG_MQTT_TEST_APP_FORK= \
+	CONFIG_UCODE= QCN_IE=0
+else
+DRIVER_MAKEOPTS:= \
 	CONFIG_ACS=y CONFIG_DRIVER_NL80211=y \
 	$(if $(HOSTAPD_IEEE80211AC),CONFIG_IEEE80211AC=$(HOSTAPD_IEEE80211AC)) \
 	$(if $(HOSTAPD_IEEE80211AX),CONFIG_IEEE80211AX=$(HOSTAPD_IEEE80211AX)) \
@@ -155,7 +172,9 @@ DRIVER_MAKEOPTS= \
 	CONFIG_ATF_OFFLOAD=y \
 	CONFIG_TESTING_OPTIONS=y \
 	CONFIG_PROCESS_COORDINATION=y
+endif
 
+ifeq ($(MINENTOPEN_HOSTAPD_ONLY),)
 ifneq ($(CONFIG_WPA_MQTT_SUPPORT),)
   DRIVER_MAKEOPTS += CONFIG_MQTT=y CONFIG_MQTT_TEST_APP_FORK=y
   TARGET_LDFLAGS += -lmosquitto
@@ -164,6 +183,7 @@ endif
 ifdef CONFIG_PACKAGE_QCN_EXTN
   # Intended only for QCN lab test purpose, not for production builds as it may overrides regulatory requirements
   DRIVER_MAKEOPTS += CONFIG_QCA_LAB_TEST_FEATURES=y
+endif
 endif
 
 ifneq ($(CONFIG_USE_PRPLMESH_WHM),y)
@@ -181,7 +201,9 @@ ifeq ($(SSL_VARIANT),openssl)
     DRIVER_MAKEOPTS += CONFIG_AP=y CONFIG_MESH=y
   endif
   ifeq ($(LOCAL_VARIANT),full)
+    ifeq ($(MINENTOPEN_HOSTAPD_ONLY),)
     DRIVER_MAKEOPTS += CONFIG_OWE=y CONFIG_SUITEB192=y CONFIG_AP=y CONFIG_MESH=y
+    endif
   endif
 endif
 
@@ -728,10 +750,13 @@ endef
 
 define Build/Configure
 	$(Build/Configure/rebuild)
-	$(if $(wildcard ./files/hostapd-$(CONFIG_VARIANT).config), \
-		$(CP) ./files/hostapd-$(CONFIG_VARIANT).config $(PKG_BUILD_DIR)/hostapd/.config, \
-		$(if $(wildcard ./files/hostapd-$(patsubst %-noextns,%,$(CONFIG_VARIANT)).config), \
-			$(CP) ./files/hostapd-$(patsubst %-noextns,%,$(CONFIG_VARIANT)).config $(PKG_BUILD_DIR)/hostapd/.config \
+	$(if $(MINENTOPEN_HOSTAPD_ONLY), \
+		$(CP) ./files/hostapd-minentopen.config $(PKG_BUILD_DIR)/hostapd/.config, \
+		$(if $(wildcard ./files/hostapd-$(CONFIG_VARIANT).config), \
+			$(CP) ./files/hostapd-$(CONFIG_VARIANT).config $(PKG_BUILD_DIR)/hostapd/.config, \
+			$(if $(wildcard ./files/hostapd-$(patsubst %-noextns,%,$(CONFIG_VARIANT)).config), \
+				$(CP) ./files/hostapd-$(patsubst %-noextns,%,$(CONFIG_VARIANT)).config $(PKG_BUILD_DIR)/hostapd/.config \
+			) \
 		) \
 	)
 	$(if $(wildcard ./files/wpa_supplicant-$(CONFIG_VARIANT).config), \
@@ -826,6 +851,7 @@ define Build/RunMake
 	$(MAKE) $(PKG_JOBS) -C $(PKG_BUILD_DIR)/$(1) \
 		$(TARGET_CONFIGURE_OPTS) \
 		$(DRIVER_MAKEOPTS) \
+		$(HOSTAPD_DISABLED_MAKEOPTS) \
 		$(UDBG_PACKAGE_MAKEOPTS) \
 		LIBS="$(TARGET_LDFLAGS)" \
 		LIBS_c="$(TARGET_LDFLAGS_C)" \
@@ -858,13 +884,13 @@ define Build/Compile/wpad
 		$(PKG_BUILD_DIR)/hostapd/hostapd_multi.a \
 		$(PKG_BUILD_DIR)/wpa_supplicant/wpa_supplicant_multi.a \
 		$(TARGET_LDFLAGS)
-	$(if $(CONFIG_WPA_MQTT_SUPPORT),$(if $(findstring macsec,$(BUILD_VARIANT)),,+$(call Build/RunMake,hostapd,mqtt_test$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),, external_hif_mqtt_test_client))))
+	$(if $(MINENTOPEN_HOSTAPD_ONLY),,$(if $(CONFIG_WPA_MQTT_SUPPORT),$(if $(findstring macsec,$(BUILD_VARIANT)),,+$(call Build/RunMake,hostapd,mqtt_test$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),, external_hif_mqtt_test_client)))))
 endef
 
 define Build/Compile/hostapd
 	+$(call Build/RunMake,hostapd, \
 		hostapd hostapd_cli \
-		$(if $(CONFIG_WPA_MQTT_SUPPORT),mqtt_test$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),, external_hif_mqtt_test_client)) \
+		$(if $(MINENTOPEN_HOSTAPD_ONLY),,$(if $(CONFIG_WPA_MQTT_SUPPORT),mqtt_test$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),, external_hif_mqtt_test_client))) \
 	)
 endef
 
@@ -972,8 +998,10 @@ endef
 define Package/hostapd/install
 	$(call Install/hostapd,$(1))
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/hostapd/hostapd $(1)/usr/sbin/
+ifeq ($(MINENTOPEN_HOSTAPD_ONLY),)
 	$(if $(CONFIG_WPA_MQTT_SUPPORT),$(INSTALL_BIN) $(PKG_BUILD_DIR)/hostapd/mqtt_test $(1)/usr/sbin/,)
 	$(if $(and $(CONFIG_WPA_MQTT_SUPPORT),$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),,x)),$(INSTALL_BIN) $(PKG_BUILD_DIR)/hostapd/external_hif_mqtt_test_client $(1)/usr/sbin/,)
+endif
 endef
 Package/hostapd-basic/install = $(Package/hostapd/install)
 Package/hostapd-basic-openssl/install = $(Package/hostapd/install)
@@ -1030,8 +1058,10 @@ define Package/wpad/install
 	$(LN) wpad $(1)/usr/sbin/hostapd
 	$(LN) wpad $(1)/usr/sbin/wpa_supplicant
 	$(INSTALL_BIN) $(EXTERNAL_DIR)/files/hostapd.sysctl $(1)/etc/sysctl.d/hostapd.conf
+ifeq ($(MINENTOPEN_HOSTAPD_ONLY),)
 	$(if $(CONFIG_WPA_MQTT_SUPPORT),$(INSTALL_BIN) $(PKG_BUILD_DIR)/hostapd/mqtt_test $(1)/usr/sbin/,)
 	$(if $(and $(CONFIG_WPA_MQTT_SUPPORT),$(if $(filter noextns,$(subst -, ,$(BUILD_VARIANT))),,x)),$(INSTALL_BIN) $(PKG_BUILD_DIR)/hostapd/external_hif_mqtt_test_client $(1)/usr/sbin/,)
+endif
 endef
 Package/wpad-basic/install = $(Package/wpad/install)
 Package/wpad-basic-openssl/install = $(Package/wpad/install)
@@ -1109,7 +1139,7 @@ $(eval $(call BuildPackage,hostapd-basic-openssl))
 #$(eval $(call BuildPackage,hostapd-basic-wolfssl))
 $(eval $(call BuildPackage,hostapd-basic-mbedtls))
 $(eval $(call BuildPackage,hostapd-mini))
-#$(eval $(call BuildPackage,hostapd-openssl))
+$(eval $(call BuildPackage,hostapd-openssl))
 #$(eval $(call BuildPackage,hostapd-wolfssl))
 $(eval $(call BuildPackage,hostapd-mbedtls))
 $(eval $(call BuildPackage,wpad))
