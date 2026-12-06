@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Santhosh Ramesh <santrame@qti.qualcomm.com>
+Date: Tue, 17 Nov 2026 00:00:00 +0530
+Subject: [PATCH] WAR: hostapd: fix strtok_r() missing saveptr argument
+
+t001-WAR-hostapd-Avoid-initializing-suspended-radios.patch replaced
+strtok() with strtok_r() to satisfy the banned-API checker, but
+strtok_r() requires a third 'saveptr' argument to track its position
+across calls. The conversion dropped that argument, which does not
+compile:
+
+  hostapd/main.c:1030:17: error: too few arguments to function
+  'strtok_r'
+  hostapd/main.c:1034:19: error: too few arguments to function
+  'strtok_r'
+
+Fix by adding a saveptr variable and passing it to both strtok_r()
+calls.
+
+Patch-dependency: t001-WAR-hostapd-Avoid-initializing-suspended-radios.patch
+
+Patch-work: None
+
+Signed-off-by: Santhosh Ramesh <santrame@qti.qualcomm.com>
+---
+ hostapd/main.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/hostapd/main.c b/hostapd/main.c
+--- a/hostapd/main.c
++++ b/hostapd/main.c
+@@ -1023,15 +1023,15 @@ int main(int argc, char *argv[])
+ 		char path[256], t_filename[256];
+ 		FILE *fp;
+ 		int disable, radio_id;
+-		char *token, *filename = NULL;
++		char *token, *filename = NULL, *saveptr;
+ 
+ 		os_strlcpy(t_filename, config_file, strlen(config_file)+1);
+ 
+-		token = strtok_r(t_filename, "/");
++		token = strtok_r(t_filename, "/", &saveptr);
+ 
+ 		while(token != NULL) {
+ 			filename = token;
+-			token = strtok_r(NULL, "/");
++			token = strtok_r(NULL, "/", &saveptr);
+ 		}
+ 
+ 		if (filename == NULL) {
+-- 
+2.34.1
+

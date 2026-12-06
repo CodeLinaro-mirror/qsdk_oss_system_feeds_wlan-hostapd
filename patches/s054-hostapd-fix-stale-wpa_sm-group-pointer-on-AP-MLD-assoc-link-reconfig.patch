@@ -1,0 +1,58 @@
+From: Sidharth Renukadevi <srenukad@qti.qualcomm.com>
+Date: Thu, 29 Oct 2026 13:20:00
+Subject: [PATCH] QSDK:PROTOCOL:HOSTAPD: AP MLD: fix stale wpa_sm group
+ pointer on assoc link reconfig.
+
+Currently, wpa_auth_reconfig_wpa_auth_sm() and wpa_reset_assoc_sm_info()
+reassign a station's wpa_state_machine to the wpa_authenticator of a
+different MLD link during link reconfiguration, but leave sm->group
+pointing at the old link's wpa_group. The group reference count is also
+not adjusted, so the old group can be freed while sm->group still points
+at it, and the new group is never accounted for as in use by this state
+machine.
+
+wpa_group_sm_step_links() later dereferences sm->group directly from
+wpa_sm_step(), which runs on group rekey, EAPOL-Key processing, and STA
+teardown. When the stale group has already been freed, this results in
+a use-after-free that can corrupt the heap and crash later in an
+unrelated allocation or free call.
+
+Fix this by releasing the reference on the old group before reassigning
+wpa_auth, updating sm->group to match the new wpa_auth, and taking a
+reference on it.
+
+Patch-dependency: None
+
+Signed-off-by: Sidharth Renukadevi <srenukad@qti.qualcomm.com>
+---
+ src/ap/wpa_auth.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+--- a/src/ap/wpa_auth.c
++++ b/src/ap/wpa_auth.c
+@@ -8012,8 +8012,11 @@ void wpa_reset_assoc_sm_info(struct wpa_state_machine *assoc_sm,
+ 			     u8 mld_assoc_link_id)
+ {
+ #ifdef CONFIG_IEEE80211BE
++	wpa_group_put_sm(assoc_sm);
+ 	assoc_sm->wpa_auth = wpa_auth;
++	assoc_sm->group = wpa_auth->group;
+ 	assoc_sm->mld_assoc_link_id = mld_assoc_link_id;
++	wpa_group_get_sm(assoc_sm);
+ #endif /* CONFIG_IEEE80211BE */
+ }
+
+@@ -8043,8 +8046,12 @@ int wpa_auth_reconfig_wpa_auth_sm(struct hostapd_data *rhapd,
+ #ifdef CONFIG_IEEE80211BE
+ 	struct wpa_authenticator *wpa_auth = (struct wpa_authenticator *)data;
+
+-	if (lsta->wpa_sm)
++	if (lsta->wpa_sm) {
+ 		lsta->wpa_sm->wpa_auth = wpa_auth;
++		wpa_group_put_sm(lsta->wpa_sm);
++		lsta->wpa_sm->group = wpa_auth->group;
++		wpa_group_get_sm(lsta->wpa_sm);
++	}
+ #endif /* CONFIG_IEEE80211BE */
+ 	return 0;
+ }

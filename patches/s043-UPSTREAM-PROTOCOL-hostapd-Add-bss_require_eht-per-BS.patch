@@ -1,0 +1,110 @@
+From e6c4f0e8a2c8bf6c8ee6c39f70e15c9d3d9d1a2b Mon Sep 17 00:00:00 2001
+From: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
+Date: Tue, 17 Jun 2026 12:59:16 +0530
+Subject: [PATCH] UPSTREAM:PROTOCOL:hostapd: Add bss_require_eht per-BSS
+ configuration option
+
+The existing require_eht option is a radio-level parameter that
+applies to all BSSes. There is no support to enforce rejection of
+non-EHT stations on a specific BSS only.
+
+Add a new per-BSS configuration option, bss_require_eht, to allow
+requiring EHT support selectively for individual BSSes.
+
+When either require_eht (radio-level) or bss_require_eht (per-BSS)
+is enabled for a BSS, hostapd advertises the EHT PHY BSS membership
+selector and rejects association attempts from non-EHT stations.
+
+Patch-dependency: none
+
+Signed-off-by: Ramasamy Kaliappan <rkaliapp@qti.qualcomm.com>
+Signed-off-by: Santhosh Ramesh <santrame@qti.qualcomm.com>
+---
+ hostapd/config_file.c |  2 ++
+ hostapd/hostapd.conf  |  7 ++++++-
+ src/ap/ap_config.c    |  7 +++++++
+ src/ap/ap_config.h    |  3 +++
+ src/ap/ieee802_11.c   |  6 ++++--
+ 5 files changed, 22 insertions(+), 3 deletions(-)
+
+--- a/hostapd/config_file.c
++++ b/hostapd/config_file.c
+@@ -4897,6 +4897,8 @@
+ 		conf->ieee80211be = atoi(pos);
+ 	} else if (os_strcmp(buf, "require_eht") == 0) {
+ 		conf->require_eht = atoi(pos);
++	} else if (os_strcmp(buf, "bss_require_eht") == 0) {
++		bss->bss_require_eht = atoi(pos);
+ 	} else if (os_strcmp(buf, "eht_oper_chwidth") == 0) {
+ 		conf->eht_oper_chwidth = atoi(pos);
+ 	} else if (os_strcmp(buf, "eht_oper_centr_freq_seg0_idx") == 0) {
+--- a/hostapd/hostapd.conf
++++ b/hostapd/hostapd.conf
+@@ -1070,9 +1070,14 @@
+ # 1 = enabled
+ #ieee80211be=1
+
+-# Require stations to support EHT PHY (reject association if they do not)
++# Require stations to support EHT PHY (reject association if they do not).
++# This is a radio-level parameter and applies to all BSSes.
+ #require_eht=1
+
++# Require stations to support EHT PHY for a specific BSS only.
++# This is a per-BSS parameter.
++#bss_require_eht=1
++
+ #disable_11be: Boolean (0/1) to disable EHT for a specific BSS
+ #disable_11be=0
+
+--- a/src/ap/ap_config.c
++++ b/src/ap/ap_config.c
+@@ -1587,6 +1587,13 @@
+ 		wpa_printf(MSG_INFO,
+ 			   "Enabling beacon protection as IEEE 802.11be is enabled for this BSS");
+ 	}
++
++	if (full_config && (!conf->ieee80211be || bss->disable_11be) &&
++	    bss->bss_require_eht) {
++		bss->bss_require_eht = false;
++		wpa_printf(MSG_INFO,
++			   "Disabling bss_require_eht as IEEE 802.11be is disabled for this BSS");
++	}
+ #endif /* CONFIG_IEEE80211BE */
+
+ 	/* Do not advertise SPP A-MSDU support if not using CCMP/GCMP */
+--- a/src/ap/ap_config.h
++++ b/src/ap/ap_config.h
+@@ -568,6 +568,9 @@
+ 	bool disable_11ac;
+ 	bool disable_11ax;
+ 	bool disable_11be;
++#ifdef CONFIG_IEEE80211BE
++	bool bss_require_eht;
++#endif /* CONFIG_IEEE80211BE */
+
+ 	/* IEEE 802.11v */
+ 	int time_advertisement;
+--- a/src/ap/ieee802_11.c
++++ b/src/ap/ieee802_11.c
+@@ -146,7 +146,8 @@
+ 		*pos++ = 0x80 | BSS_MEMBERSHIP_SELECTOR_HE_PHY;
+ #endif /* CONFIG_IEEE80211AX */
+ #ifdef CONFIG_IEEE80211BE
+-	if (hapd->iconf->ieee80211be && hapd->iconf->require_eht)
++	if (hapd->iconf->ieee80211be && !hapd->conf->disable_11be &&
++	    (hapd->iconf->require_eht || hapd->conf->bss_require_eht))
+ 		*pos++ = 0x80 | BSS_MEMBERSHIP_SELECTOR_EHT_PHY;
+ #endif /* CONFIG_IEEE80211BE */
+
+@@ -4522,7 +4523,8 @@
+ 		if (resp != WLAN_STATUS_SUCCESS)
+ 			return resp;
+
+-		if (hapd->iconf->require_eht && !(sta->flags & WLAN_STA_EHT)) {
++		if ((hapd->iconf->require_eht || hapd->conf->bss_require_eht) &&
++		    !(sta->flags & WLAN_STA_EHT)) {
+ 			hostapd_logger(hapd, sta->addr, HOSTAPD_MODULE_IEEE80211,
+ 				       HOSTAPD_LEVEL_INFO,
+ 				       "Station does not support mandatory EHT PHY - reject association");
+--
+2.34.1

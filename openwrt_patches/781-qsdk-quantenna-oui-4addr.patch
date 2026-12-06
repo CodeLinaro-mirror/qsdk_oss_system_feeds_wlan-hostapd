@@ -1,0 +1,75 @@
+From 32acfcb88e236716d8151986df7fbca0bdc50567 Mon Sep 17 00:00:00 2001
+From: Maharaja Kennadyrajan <mkenna@qti.qualcomm.com>
+Date: Tue, 10 Jun 2025 08:51:22 +0530
+Subject: [PATCH] QSDK:CP: hostapd: WAR: Set 4-addr in hostapd config for
+ Quantenna OUI vendor specific
+
+Set 4-addr in hostapd config for Quantenna OUI vendor specific.
+
+Signed-off-by: Maharaja Kennadyrajan <mkenna@qti.qualcomm.com>
+---
+ src/ap/ieee802_11.c            | 8 ++++++++
+ src/common/ieee802_11_common.c | 3 +++
+ src/common/ieee802_11_common.h | 1 +
+ src/common/ieee802_11_defs.h   | 2 ++
+ 4 files changed, 14 insertions(+)
+
+diff --git a/src/ap/ieee802_11.c b/src/ap/ieee802_11.c
+index bcfc026..dcb9720 100644
+--- a/src/ap/ieee802_11.c
++++ b/src/ap/ieee802_11.c
+@@ -5504,6 +5504,14 @@ rsnxe_done:
+ 	}
+ #endif /* CONFIG_WPS */
+ 
++	struct ieee802_11_elems elems;
++	if (!ieee802_11_parse_elems(ies, ies_len, &elems, 0)) {
++		if (elems.set_multi_ap_vendor_oui && sta) {
++			sta->flags |= (WLAN_STA_MULTI_AP | WLAN_STA_WDS);
++			hapd->conf->multi_ap |= (BACKHAUL_BSS | FRONTHAUL_BSS);
++		}
++	}
++
+ 	if (sta && (sta->flags & WLAN_STA_MULTI_AP))
+ 		p = hostapd_eid_multi_ap(hapd, p, buf + buflen - p);
+ 
+diff --git a/src/common/ieee802_11_common.c b/src/common/ieee802_11_common.c
+index 11e9ac0..f9dafd1 100644
+--- a/src/common/ieee802_11_common.c
++++ b/src/common/ieee802_11_common.c
+@@ -240,6 +240,9 @@ static int ieee802_11_parse_vendor_specific(const u8 *pos, size_t elen,
+ 			}
+ 		}
+ 		break;
++	case OUI_QUANTENNA:
++		elems->set_multi_ap_vendor_oui = true;
++		break;
+ 	default:
+ 		wpa_printf(MSG_EXCESSIVE, "unknown vendor specific "
+ 			   "information element ignored (vendor OUI "
+diff --git a/src/common/ieee802_11_common.h b/src/common/ieee802_11_common.h
+index 86fd8c0..250dc49 100644
+--- a/src/common/ieee802_11_common.h
++++ b/src/common/ieee802_11_common.h
+@@ -213,3 +213,4 @@ struct ieee802_11_elems {
+ 	u8 ttlm_num;
+ 	u8 mscs_desc_len;
++	bool set_multi_ap_vendor_oui;
+ };
+ 
+ typedef enum { ParseOK = 0, ParseUnknown = 1, ParseFailed = -1 } ParseRes;
+diff --git a/src/common/ieee802_11_defs.h b/src/common/ieee802_11_defs.h
+index af2b2c7..3054a36 100644
+--- a/src/common/ieee802_11_defs.h
++++ b/src/common/ieee802_11_defs.h
+@@ -1947,6 +1947,8 @@ enum plink_action_field {
+ 
+ #define VENDOR_HT_CAPAB_OUI_TYPE 0x33 /* 00-90-4c:0x33 */
+ 
++#define OUI_QUANTENNA 0x002686 /* Quantenna */
++
+ /* IEEE 802.11v - WNM Action field values */
+ enum wnm_action {
+ 	WNM_EVENT_REQ = 0,
+-- 
+2.34.1

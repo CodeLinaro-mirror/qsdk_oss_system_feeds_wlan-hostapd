@@ -1,0 +1,66 @@
+From: Sidharth Renukadevi <srenukad@qti.qualcomm.com>
+Date: Mon, 26 Oct 2026 12:50:00
+Subject: [PATCH] QSDK:PROTOCOL:HOSTAPD: AP MLD: fix drv_priv NULL discipline on link removal.
+
+A non-first link of an AP MLD inherits hapd->drv_priv from the
+first-link BSS of the same MLD group, which may live on a different
+hostapd_iface (different radio/phy). hostapd_if_link_remove() removes
+that link's own state from the shared driver context but never clears
+hapd->drv_priv on success, leaving it non-NULL but stale once the
+underlying driver context is later freed during another link's
+teardown.
+
+Driver wrapper calls such as hostapd_drv_sta_deauth() guard only on
+"hapd->drv_priv != NULL" before invoking the driver callback, so a
+stale (non-NULL but freed) drv_priv is dereferenced instead of being
+skipped, crashing in i802_sta_deauth() -> nl80211_get_link().
+
+Fix this by:
+
+  * Clearing hapd->drv_priv inside hostapd_if_link_remove() itself on
+    success, so it is cleared at the point of removal regardless of
+    which call site triggered it.
+
+  * Resetting drv_priv/interface_added on a non-first MLD link when
+    hostapd_drv_link_add() fails during link setup, so a failed link
+    add does not leave behind a dangling alias either.
+
+Patch-dependency: None
+
+Signed-off-by: Sidharth Renukadevi <srenukad@qti.qualcomm.com>
+---
+ src/ap/ap_drv_ops.c | 9 +++++++--
+ src/ap/hostapd.c    | 4 ++++
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+--- a/src/ap/ap_drv_ops.c
++++ b/src/ap/ap_drv_ops.c
+@@ -717,8 +717,13 @@ int hostapd_if_link_remove(struct hostapd_data *hapd,
+ 	if (!hapd->driver || !hapd->drv_priv || !hapd->driver->link_remove)
+ 		return -1;
+
+-	return hapd->driver->link_remove(hapd->drv_priv, type, ifname,
+-					 hapd->mld_link_id);
++	if (!hapd->driver->link_remove(hapd->drv_priv, type, ifname,
++					 hapd->mld_link_id)) {
++		hapd->drv_priv = NULL;
++		return 0;
++	}
++
++	return -1;
+ }
+ #endif /* CONFIG_IEEE80211BE */
+
+--- a/src/ap/hostapd.c
++++ b/src/ap/hostapd.c
+@@ -2018,6 +2018,10 @@ int hostapd_setup_bss(struct hostapd_data *hapd, int first, bool start_beacon)
+ 			wpa_printf(MSG_ERROR,
+ 				   "MLD: Failed to add link %d in MLD %s",
+ 				   hapd->mld_link_id, hapd->conf->iface);
++			/* For non first link the drv_priv is already assigned from
++			 * h_hapd, hence it must be reset on failure. */
++			hapd->interface_added = 0;
++			hapd->drv_priv = NULL;
+ 			return -1;
+ 		}
+ 		hostapd_mld_add_link(hapd);
