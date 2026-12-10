@@ -28,7 +28,7 @@ ifeq ($(CONFIG_USE_PRPLMESH_WHM),y)
 	HOSTAPD_SRC_DIR:=$(TOPDIR)/qca/src/network/services/hostapd/
 	EXTENSIONS_DIR:=$(TOPDIR)/qca/src/wlan-app-extns/hostapd
 	QCN_APP_EXTNS_DIR:=$(TOPDIR)/qca/src/qcn-app-extns
-else ifeq ($(CONFIG_TARGET_echo),y)
+else ifeq (y, $(filter y, $(CONFIG_TARGET_echo) $(CONFIG_TARGET_sdx85)))
 	HOSTAPD_PATCH_DIR:=$(TOPDIR)/owrt-qti-ipq-open/feeds/wlan-hostapd/hostapd/patches
 	FILE_DIR_HOSTAPD:=$(TOPDIR)/owrt-qti-ipq-open/feeds/wlan-hostapd/hostapd/
 	EXTERNAL_DIR:=$(TOPDIR)/owrt-qti-ipq-open/feeds/wlan-hostapd/hostapd/

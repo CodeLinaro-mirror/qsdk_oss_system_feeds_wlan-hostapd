@@ -1905,12 +1905,9 @@ return {
 		ubus.defer("wpa_supplicant", "abort_scan_for_acs", {});
 	},
 	notify_acs_completed: function(iface, success, channel, freq) {
-		hostapd.printf(`Send acs_completed event success=${success} channel=${channel} freq=${freq}`);
-		ubus.call("rptr_mgr", "acs_completed", {
-			event: "ACS-COMPLETED",
-			success: success,
-			channel: channel,
-			freq: freq
+		hostapd.printf(`Request wpa_supplicant start_scan_post_acs success=${success} channel=${channel} freq=${freq}`);
+		ubus.defer("wpa_supplicant", "start_scan_post_acs", {
+			success: success
 		});
 	},
 	event: function(phy, radio, iface, ev, info) {
